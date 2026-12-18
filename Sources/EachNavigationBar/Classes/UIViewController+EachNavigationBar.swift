@@ -43,6 +43,11 @@ extension UIViewController {
         
         _navigationItem.apply(navigationController._configuration)
         _navigationBar.apply(navigationController._configuration)
+        if #available(iOS 11.0, *) {
+            navigationItem.largeTitleDisplayMode = _navigationItem.largeTitleDisplayMode
+        }
+        _navigationBar.adjustsLayout()
+        adjustsSafeAreaInsets()
         
         let viewControllers = navigationController.viewControllers
         
@@ -69,10 +74,38 @@ extension UIViewController {
     }
     
     func adjustsSafeAreaInsets() {
-        let height = _navigationBar.additionalView?.frame.height ?? 0
-        additionalSafeAreaInsets.top = _navigationBar.isHidden
-            ? -view.safeAreaInsets.top
-            : _navigationBar._additionalHeight + height
+        let extraViewHeight = _navigationBar.additionalView?.frame.height ?? 0
+        guard let navigationController = navigationController else {
+            additionalSafeAreaInsets.top = _navigationBar.isHidden
+                ? 0
+                : _navigationBar._additionalHeight + extraViewHeight
+            return
+        }
+
+        let currentSystemSafeTop = max(0, view.safeAreaInsets.top - additionalSafeAreaInsets.top)
+        let navContainerSafeTop = navigationController.view.safeAreaInsets.top
+        let navSystemBarMaxY = max(navContainerSafeTop, navigationController.navigationBar.frame.maxY)
+        let effectiveBaseSafeTop = currentSystemSafeTop > 0 ? currentSystemSafeTop : navSystemBarMaxY
+
+        let targetAdditionalTop: CGFloat
+        if _navigationBar.isHidden {
+            // 隐藏导航栏时仅抵消系统底层导航栏占据的高度，保留顶部状态栏/灵动岛安全区，且基于不变量幂等计算，彻底消除多次布局时的跳变
+            if effectiveBaseSafeTop > navContainerSafeTop {
+                targetAdditionalTop = navContainerSafeTop - effectiveBaseSafeTop
+            } else {
+                targetAdditionalTop = 0
+            }
+        } else {
+            let desiredSafeTop = _navigationBar.restingVisualMaxY + extraViewHeight
+            targetAdditionalTop = max(
+                _navigationBar._additionalHeight + extraViewHeight,
+                desiredSafeTop - effectiveBaseSafeTop
+            )
+        }
+
+        if abs(additionalSafeAreaInsets.top - targetAdditionalTop) > 0.5 {
+            additionalSafeAreaInsets.top = targetAdditionalTop
+        }
     }
 }
 

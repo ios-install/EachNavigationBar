@@ -58,6 +58,10 @@ extension UIViewController {
     @objc private func navigation_viewDidLayoutSubviews() {
         navigation_viewDidLayoutSubviews()
         
+        guard isNavigationBarEnabled else { return }
+        
+        _navigationBar.adjustsLayout()
+        adjustsSafeAreaInsets()
         view.bringSubviewToFront(_navigationBar)
     }
 }

@@ -38,7 +38,7 @@ open class EachNavigationBar: UINavigationBar {
             changed.insert(\.isShadowHidden)
         }
         didSet {
-            guard let background = subviews.first else { return }
+            guard let background = barBackgroundView else { return }
             background.clipsToBounds = isShadowHidden
         }
     }
@@ -161,7 +161,7 @@ extension EachNavigationBar {
             
             layer.shadowOpacity = newValue < 1 ? 0 : shadow.opacity
             
-            if let background = subviews.first {
+            if let background = barBackgroundView {
                 background.alpha = newValue
             }
             
@@ -289,29 +289,91 @@ extension EachNavigationBar {
         }
         
         if #available(iOS 13.0, *) {
-            let window = window ?? UIApplication.shared.keyWindow
-            
-            return window?.windowScene?.statusBarManager?.statusBarFrame.maxY ?? 0
+            let resolvedWindow = window
+                ?? viewController?.viewIfLoaded?.window
+                ?? UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap(\.windows)
+                    .first(where: \.isKeyWindow)
+            let statusTop = resolvedWindow?.windowScene?.statusBarManager?.statusBarFrame.maxY ?? 0
+            let safeTop = resolvedWindow?.safeAreaInsets.top ?? 0
+            return max(statusTop, safeTop)
         } else {
             return UIApplication.shared.statusBarFrame.maxY
         }
+    }
+
+    var isNonFullScreenModal: Bool {
+        guard let vc = viewController, vc.presentingViewController != nil else {
+            return false
+        }
+        let style = (vc.navigationController ?? vc).modalPresentationStyle
+        return style != .fullScreen && style != .overFullScreen
+    }
+
+    var resolvedStandardHeight: CGFloat {
+        var baseHeight = superNavigationBar?.frame.height ?? .navigationBarHeight
+        if #available(iOS 26.0, *) {
+            var contentBottom: CGFloat = 0
+            if let cv = contentView {
+                contentBottom = max(0, cv.frame.height)
+                if !isLargeTitleShown && additionalHeight == 0 {
+                    contentBottom = max(contentBottom, cv.frame.maxY)
+                }
+                for sub in cv.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                    contentBottom = max(contentBottom, sub.frame.maxY)
+                }
+            }
+            let fitWidth = bounds.width > 0
+                ? bounds.width
+                : (superNavigationBar?.frame.width ?? UIScreen.main.bounds.width)
+            let fittedHeight = sizeThatFits(
+                CGSize(width: fitWidth, height: .greatestFiniteMagnitude)
+            ).height
+            if isLargeTitleShown || fittedHeight <= 68.0 {
+                baseHeight = max(baseHeight, fittedHeight)
+            }
+            baseHeight = max(baseHeight, contentBottom)
+            if traitCollection.verticalSizeClass != .compact {
+                baseHeight = max(54.0, baseHeight)
+            }
+        }
+        return baseHeight
+    }
+
+    var restingVisualMaxY: CGFloat {
+        let topY: CGFloat
+        if automaticallyAdjustsPosition {
+            topY = isNonFullScreenModal ? (superNavigationBar?.frame.minY ?? 0) : barMinY
+        } else {
+            topY = isNonFullScreenModal ? 0 : barMinY
+        }
+        let barH = frame.height > 0 ? frame.height : (resolvedStandardHeight + _additionalHeight)
+        return topY + barH
     }
     
     func adjustsLayout() {
         guard let navigationBar = superNavigationBar else { return }
         
+        var targetFrame = frame
         if automaticallyAdjustsPosition {
-            frame = navigationBar.frame
-            //frame.origin.y = barMinY
-            //针对模态弹出的页面 不去增加其状态栏高度
-            if viewController?.presentingViewController == nil{
-                frame.origin.y = barMinY
+            targetFrame = navigationBar.frame
+            // 针对非全屏模态弹出的页面（如 pageSheet），不去增加状态栏高度
+            if !isNonFullScreenModal {
+                targetFrame.origin.y = barMinY
             }
         } else {
-            frame.size = navigationBar.frame.size
+            targetFrame.size = navigationBar.frame.size
         }
         
-        frame.size.height = navigationBar.frame.height + _additionalHeight
+        targetFrame.size.height = resolvedStandardHeight + _additionalHeight
+        
+        if abs(frame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(frame.origin.y - targetFrame.origin.y) > 0.5
+            || abs(frame.size.width - targetFrame.size.width) > 0.5
+            || abs(frame.size.height - targetFrame.size.height) > 0.5 {
+            frame = targetFrame
+        }
     }
 }
 
@@ -337,19 +399,28 @@ private extension EachNavigationBar {
     }
     
     var barHeight: CGFloat {
-        superNavigationBar?.frame.height ?? .navigationBarHeight
+        resolvedStandardHeight
     }
     
+    var barBackgroundView: UIView? {
+        guard let first = subviews.first,
+              String(describing: first.classForCoder).contains("Background") else {
+            return nil
+        }
+        return first
+    }
+
     func _layoutSubviews() {
-        guard let background = subviews.first else { return }
-        background.alpha = _alpha
-        background.clipsToBounds = isShadowHidden
-        background.frame = CGRect(
-            x: 0,
-            y: -barMinY,
-            width: bounds.width,
-            height: bounds.height + barMinY
-        )
+        if let background = barBackgroundView {
+            background.alpha = _alpha
+            background.clipsToBounds = isShadowHidden
+            background.frame = CGRect(
+                x: 0,
+                y: -barMinY,
+                width: bounds.width,
+                height: bounds.height + barMinY
+            )
+        }
         
         adjustsLayoutMargins()
     }
@@ -359,7 +430,24 @@ private extension EachNavigationBar {
         
         guard let contentView = contentView else { return }
         
-        if #available(iOS 13.0, *) {
+        if #available(iOS 26.0, *) {
+            if layoutPaddings == .barLayoutPaddings && additionalHeight == 0 {
+                return
+            }
+            let targetY = isLargeTitleShown
+                ? contentView.frame.origin.y
+                : max(contentView.frame.origin.y, additionalHeight)
+            contentView.frame = CGRect(
+                x: layoutPaddings.left - layoutMargins.left,
+                y: targetY,
+                width: bounds.width
+                    - layoutPaddings.left
+                    - layoutPaddings.right
+                    + layoutMargins.left
+                    + layoutMargins.right,
+                height: contentView.frame.height
+            )
+        } else if #available(iOS 13.0, *) {
             contentView.frame = CGRect(
                 x: layoutPaddings.left - layoutMargins.left,
                 y: isLargeTitleShown ? 0 : additionalHeight,
