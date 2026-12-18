@@ -17,6 +17,9 @@ extension UIViewController {
         #selector(viewWillAppear(_:)) <=> #selector(navigation_viewWillAppear(_:))
         #selector(setNeedsStatusBarAppearanceUpdate) <=> #selector(navigation_setNeedsStatusBarAppearanceUpdate)
         #selector(viewDidLayoutSubviews) <=> #selector(navigation_viewDidLayoutSubviews)
+        if #available(iOS 11.0, *) {
+            #selector(viewSafeAreaInsetsDidChange) <=> #selector(navigation_viewSafeAreaInsetsDidChange)
+        }
     }()
     
     private var isNavigationBarEnabled: Bool {
@@ -63,6 +66,16 @@ extension UIViewController {
         _navigationBar.adjustsLayout()
         adjustsSafeAreaInsets()
         view.bringSubviewToFront(_navigationBar)
+    }
+    
+    @available(iOS 11.0, *)
+    @objc private func navigation_viewSafeAreaInsetsDidChange() {
+        navigation_viewSafeAreaInsetsDidChange()
+        
+        guard isNavigationBarEnabled else { return }
+        
+        _navigationBar.adjustsLayout()
+        adjustsSafeAreaInsets()
     }
 }
 

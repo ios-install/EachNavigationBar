@@ -117,9 +117,18 @@ open class EachNavigationBar: UINavigationBar {
     
     private weak var viewController: UIViewController?
     
+    private lazy var positioningProxy: BarPositioningProxy = {
+        let proxy = BarPositioningProxy()
+        proxy.bar = self
+        return proxy
+    }()
+    
     public convenience init(viewController: UIViewController) {
         self.init()
         self.viewController = viewController
+        if self.delegate == nil {
+            self.delegate = positioningProxy
+        }
         setItems([viewController._navigationItem], animated: false)
     }
     
@@ -260,6 +269,12 @@ extension EachNavigationBar {
         for barPosition: UIBarPosition,
         barMetrics: UIBarMetrics
     ) {
+        if #available(iOS 26.0, *), backgroundImage == nil {
+            appearance.backgroundImage = nil
+            updateAppearance(appearance)
+            return
+        }
+        
         super.setBackgroundImage(backgroundImage, for: barPosition, barMetrics: barMetrics)
         
         guard #available(iOS 13.0, *) else { return }
@@ -284,31 +299,53 @@ extension EachNavigationBar {
     }
     
     var barMinY: CGFloat {
-        if let superNavigationBar = superNavigationBar, superNavigationBar.frame.minY > 0 {
-            return superNavigationBar.frame.minY
+        if isNonFullScreenModal {
+            return 0
         }
+        
+        let superMinY = superNavigationBar?.frame.minY ?? 0
         
         if #available(iOS 13.0, *) {
             let resolvedWindow = window
                 ?? viewController?.viewIfLoaded?.window
+                ?? superNavigationBar?.window
+                ?? UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap(\.windows)
+                    .first(where: { $0.isKeyWindow && $0.windowLevel == .normal })
                 ?? UIApplication.shared.connectedScenes
                     .compactMap { $0 as? UIWindowScene }
                     .flatMap(\.windows)
                     .first(where: \.isKeyWindow)
             let statusTop = resolvedWindow?.windowScene?.statusBarManager?.statusBarFrame.maxY ?? 0
             let safeTop = resolvedWindow?.safeAreaInsets.top ?? 0
-            return max(statusTop, safeTop)
+            return max(superMinY, max(statusTop, safeTop))
         } else {
-            return UIApplication.shared.statusBarFrame.maxY
+            return max(superMinY, UIApplication.shared.statusBarFrame.maxY)
         }
     }
 
     var isNonFullScreenModal: Bool {
-        guard let vc = viewController, vc.presentingViewController != nil else {
+        guard let vc = viewController else { return false }
+        var rootCandidate: UIViewController = vc
+        while let parent = rootCandidate.parent {
+            rootCandidate = parent
+        }
+        guard rootCandidate.presentingViewController != nil else {
             return false
         }
-        let style = (vc.navigationController ?? vc).modalPresentationStyle
-        return style != .fullScreen && style != .overFullScreen
+        switch rootCandidate.modalPresentationStyle {
+        case .fullScreen, .overFullScreen, .currentContext, .overCurrentContext:
+            return false
+        default:
+            if let win = rootCandidate.viewIfLoaded?.window {
+                let frameInWin = rootCandidate.view.convert(rootCandidate.view.bounds, to: win)
+                if frameInWin.minY <= 0.5 && abs(frameInWin.height - win.bounds.height) <= 1.0 {
+                    return false
+                }
+            }
+            return true
+        }
     }
 
     var resolvedStandardHeight: CGFloat {
@@ -431,20 +468,35 @@ private extension EachNavigationBar {
         guard let contentView = contentView else { return }
         
         if #available(iOS 26.0, *) {
-            if layoutPaddings == .barLayoutPaddings && additionalHeight == 0 {
+            let standardH = resolvedStandardHeight
+            let needsVerticalCenter = !isLargeTitleShown
+                && contentView.frame.height > 0
+                && contentView.frame.height < standardH - 1.0
+            if layoutPaddings == .barLayoutPaddings && additionalHeight == 0 && !needsVerticalCenter {
                 return
             }
-            let targetY = isLargeTitleShown
-                ? contentView.frame.origin.y
-                : max(contentView.frame.origin.y, additionalHeight)
-            contentView.frame = CGRect(
-                x: layoutPaddings.left - layoutMargins.left,
-                y: targetY,
-                width: bounds.width
+            let targetY: CGFloat
+            if isLargeTitleShown {
+                targetY = contentView.frame.origin.y
+            } else if needsVerticalCenter {
+                targetY = floor((standardH - contentView.frame.height) * 0.5) + additionalHeight
+            } else {
+                targetY = max(contentView.frame.origin.y, additionalHeight)
+            }
+            let targetX = layoutPaddings == .barLayoutPaddings
+                ? contentView.frame.origin.x
+                : (layoutPaddings.left - layoutMargins.left)
+            let targetWidth = layoutPaddings == .barLayoutPaddings
+                ? contentView.frame.width
+                : (bounds.width
                     - layoutPaddings.left
                     - layoutPaddings.right
                     + layoutMargins.left
-                    + layoutMargins.right,
+                    + layoutMargins.right)
+            contentView.frame = CGRect(
+                x: targetX,
+                y: targetY,
+                width: targetWidth,
                 height: contentView.frame.height
             )
         } else if #available(iOS 13.0, *) {
@@ -479,6 +531,23 @@ private extension EachNavigationBar {
     func updateAppearance(_ appearance: UINavigationBarAppearance) {
         self.standardAppearance = appearance
         self.compactAppearance = appearance
-        self.scrollEdgeAppearance = appearance
+        if #available(iOS 26.0, *),
+           isTranslucent,
+           barTintColor == nil,
+           appearance.backgroundImage == nil,
+           shadowImage == nil {
+            self.scrollEdgeAppearance = nil
+        } else {
+            self.scrollEdgeAppearance = appearance
+        }
+    }
+}
+
+private final class BarPositioningProxy: NSObject, UINavigationBarDelegate {
+    weak var bar: EachNavigationBar?
+    
+    func position(for bar: UIBarPositioning) -> UIBarPosition {
+        guard let eachBar = self.bar else { return .topAttached }
+        return eachBar.isNonFullScreenModal ? .top : .topAttached
     }
 }

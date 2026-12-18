@@ -149,11 +149,15 @@ private extension EachNavigationBar {
         
         titleTextAttributes = configuration.titleTextAttributes
         shadowImage = configuration.shadowImage
-        setBackgroundImage(
-            configuration.background.image,
-            for: configuration.background.barPosition,
-            barMetrics: configuration.background.barMetrics
-        )
+        if #available(iOS 26.0, *), configuration.background.image == nil {
+            // iOS 26+ 未配置自定义背景图时不调用旧版 setBackgroundImage(nil, ...)，保留原生 Liquid Glass 尺寸与外观
+        } else {
+            setBackgroundImage(
+                configuration.background.image,
+                for: configuration.background.barPosition,
+                barMetrics: configuration.background.barMetrics
+            )
+        }
         
         barStyle = configuration.barStyle
         statusBarStyle = configuration.statusBarStyle
@@ -203,11 +207,15 @@ private extension EachNavigationBar {
             barMetrics: configuration.background.barMetrics
         )
         if backgroundImage == nil {
-            setBackgroundImage(
-                configuration.background.image,
-                for: configuration.background.barPosition,
-                barMetrics: configuration.background.barMetrics
-            )
+            if #available(iOS 26.0, *), configuration.background.image == nil {
+                // 保持原生 Liquid Glass 外观
+            } else {
+                setBackgroundImage(
+                    configuration.background.image,
+                    for: configuration.background.barPosition,
+                    barMetrics: configuration.background.barMetrics
+                )
+            }
         }
         if !changed.contains(\.barStyle) {
             barStyle = configuration.barStyle

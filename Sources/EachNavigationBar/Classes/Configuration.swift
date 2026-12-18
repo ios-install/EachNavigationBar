@@ -13,7 +13,10 @@ extension UINavigationController {
     public final class Configuration {
         
         public var isEnabled = false {
-            didSet { UIViewController.methodSwizzling }
+            didSet {
+                UIViewController.methodSwizzling
+                UINavigationController.navMethodSwizzling
+            }
         }
         
         public var isHidden = false

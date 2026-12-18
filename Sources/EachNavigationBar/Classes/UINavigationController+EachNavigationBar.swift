@@ -10,8 +10,21 @@ import UIKit
 
 extension UINavigationController {
     
-    open override func viewWillLayoutSubviews() {
-        super.viewWillLayoutSubviews()
+    static let navMethodSwizzling: Void = {
+        swizzleNavigationMethod(
+            on: UINavigationController.self,
+            original: #selector(UINavigationController.viewWillLayoutSubviews),
+            swizzled: #selector(UINavigationController.each_nav_viewWillLayoutSubviews)
+        )
+        swizzleNavigationMethod(
+            on: UINavigationController.self,
+            original: #selector(UINavigationController.viewDidLayoutSubviews),
+            swizzled: #selector(UINavigationController.each_nav_viewDidLayoutSubviews)
+        )
+    }()
+    
+    @objc private func each_nav_viewWillLayoutSubviews() {
+        each_nav_viewWillLayoutSubviews()
         
         guard _configuration.isEnabled else { return }
         
@@ -27,8 +40,8 @@ extension UINavigationController {
         topViewController?.adjustsSafeAreaInsets()
     }
     
-    open override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
+    @objc private func each_nav_viewDidLayoutSubviews() {
+        each_nav_viewDidLayoutSubviews()
         
         guard _configuration.isEnabled else { return }
         
@@ -39,14 +52,9 @@ extension UINavigationController {
     func sendNavigationBarToBack() {
         navigationBar.tintColor = UIColor.clear
         if #available(iOS 26.0, *) {
-            // iOS 26+ Liquid Glass 下不再对系统底层 navigationBar 调用旧版 `setBackgroundImage(UIImage(), for: .default)`，
-            // 避免 UIKit 将底层栏降级回 44pt 高度导致页面 safeAreaInsets.top 比可见的 Liquid Glass 导航栏（54pt+）少算一截。
+            // iOS 26+ Liquid Glass 下保留底层系统栏原生 Appearance，仅将其设为全透明并禁用交互，
+            // 让 UIKit 原生 viewWillLayoutSubviews 计算出真实的 iOS 26/27 导航栏高度（54pt+）与灵动岛安全区（总计约 116pt）。
             if navigationBar.alpha != 0 || navigationBar.isUserInteractionEnabled {
-                let transparentAppearance = UINavigationBarAppearance()
-                transparentAppearance.configureWithTransparentBackground()
-                navigationBar.standardAppearance = transparentAppearance
-                navigationBar.scrollEdgeAppearance = transparentAppearance
-                navigationBar.compactAppearance = transparentAppearance
                 let empty = UIImage()
                 navigationBar.backIndicatorImage = empty
                 navigationBar.backIndicatorTransitionMaskImage = empty
@@ -61,5 +69,28 @@ extension UINavigationController {
             navigationBar.backIndicatorTransitionMaskImage = image
         }
         view.sendSubviewToBack(navigationBar)
+    }
+}
+
+func swizzleNavigationMethod(on cls: AnyClass, original: Selector, swizzled: Selector) {
+    guard let originalMethod = class_getInstanceMethod(cls, original),
+          let swizzledMethod = class_getInstanceMethod(cls, swizzled) else {
+        return
+    }
+    let didAdd = class_addMethod(
+        cls,
+        original,
+        method_getImplementation(swizzledMethod),
+        method_getTypeEncoding(swizzledMethod)
+    )
+    if didAdd {
+        class_replaceMethod(
+            cls,
+            swizzled,
+            method_getImplementation(originalMethod),
+            method_getTypeEncoding(originalMethod)
+        )
+    } else {
+        method_exchangeImplementations(originalMethod, swizzledMethod)
     }
 }
