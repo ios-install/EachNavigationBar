@@ -38,8 +38,10 @@ open class EachNavigationBar: UINavigationBar {
             changed.insert(\.isShadowHidden)
         }
         didSet {
-            guard let background = barBackgroundView else { return }
-            background.clipsToBounds = isShadowHidden
+            barBackgroundView?.clipsToBounds = isShadowHidden
+            if #available(iOS 13.0, *) {
+                rebuildAndApplyAppearance()
+            }
         }
     }
     
@@ -49,6 +51,8 @@ open class EachNavigationBar: UINavigationBar {
         }
         didSet {
             superNavigationBar?.barStyle = superBarStyle
+            viewController?.navigationController?.setNeedsStatusBarAppearanceUpdate()
+            viewController?.setNeedsStatusBarAppearanceUpdate()
         }
     }
     
@@ -91,23 +95,65 @@ open class EachNavigationBar: UINavigationBar {
     }
     
     @available(iOS 13.0, *)
-    private var appearance: UINavigationBarAppearance {
-        if let _appearance = _appearance as? UINavigationBarAppearance {
-            return _appearance
+    private func rebuildAndApplyAppearance() {
+        let effective = UINavigationBarAppearance()
+        if _alpha <= 0.01 {
+            effective.configureWithTransparentBackground()
+            effective.backgroundColor = .clear
+            effective.shadowColor = .clear
+            effective.shadowImage = UIImage()
+        } else {
+            if !isTranslucent {
+                effective.configureWithOpaqueBackground()
+                effective.backgroundColor = barTintColor ?? .systemBackground
+            } else {
+                effective.configureWithDefaultBackground()
+                if let barTintColor = barTintColor {
+                    effective.backgroundColor = barTintColor
+                } else if #available(iOS 26.0, *) {
+                    // EachNavigationBar 是独立导航栏，系统不会为其下方的滚动视图生成 scroll edge effect；
+                    // 未设置底色时显式使用毛玻璃材质，避免内容滚到标题/状态栏下方时直接重叠。
+                    effective.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
+                }
+            }
+            effective.backgroundImage = _backgroundImage
+            if isShadowHidden || _alpha < 1.0 {
+                effective.shadowColor = .clear
+                effective.shadowImage = UIImage()
+            } else {
+                effective.shadowImage = shadowImage
+            }
         }
-        
-        let appearance = UINavigationBarAppearance()
-        
-        appearance.backgroundColor = self.barTintColor
-        appearance.titleTextAttributes = self.titleTextAttributes ?? [:]
-        appearance.largeTitleTextAttributes = self.largeTitleTextAttributes ?? [:]
-        
-        _appearance = appearance
-        
-        return appearance
+        effective.titleTextAttributes = titleTextAttributes ?? [:]
+        effective.largeTitleTextAttributes = largeTitleTextAttributes ?? [:]
+        updateAppearance(effective)
     }
     
-    private var _appearance: Any?
+    func syncBarButtonSharedBackgroundIfNeeded() {
+        guard #available(iOS 26.0, *) else { return }
+        let shouldHide = _alpha <= 0.01
+        var items: [UIBarButtonItem] = []
+        if let leftItems = viewController?._navigationItem.leftBarButtonItems {
+            items.append(contentsOf: leftItems)
+        } else if let leftItem = viewController?._navigationItem.leftBarButtonItem {
+            items.append(leftItem)
+        }
+        if let rightItems = viewController?._navigationItem.rightBarButtonItems {
+            items.append(contentsOf: rightItems)
+        } else if let rightItem = viewController?._navigationItem.rightBarButtonItem {
+            items.append(rightItem)
+        }
+        if let backItem = backBarButtonItem {
+            items.append(backItem)
+        }
+        for item in items where item.customView == nil {
+            item.hidesSharedBackground = shouldHide
+        }
+    }
+    
+    public var barAlpha: CGFloat { _alpha }
+    
+    private var _backgroundImage: UIImage?
     
     private var _alpha: CGFloat = 1
     
@@ -126,6 +172,7 @@ open class EachNavigationBar: UINavigationBar {
     public convenience init(viewController: UIViewController) {
         self.init()
         self.viewController = viewController
+        viewController._navigationItem.navigationBar = self
         if self.delegate == nil {
             self.delegate = positioningProxy
         }
@@ -147,6 +194,11 @@ extension EachNavigationBar {
             changed.insert(\.isHidden)
         }
         didSet {
+            if viewController?.navigationController?.topViewController === viewController {
+                superNavigationBar?.isHidden = isHidden
+                viewController?.navigationController?.setNeedsStatusBarAppearanceUpdate()
+                viewController?.setNeedsStatusBarAppearanceUpdate()
+            }
             viewController?.adjustsSafeAreaInsets()
         }
     }
@@ -156,10 +208,8 @@ extension EachNavigationBar {
             changed.insert(\.isTranslucent)
         }
         didSet {
-            guard #available(iOS 13.0, *), !isTranslucent else { return }
-            
-            appearance.backgroundEffect = nil
-            updateAppearance(appearance)
+            guard #available(iOS 13.0, *) else { return }
+            rebuildAndApplyAppearance()
         }
     }
     
@@ -173,6 +223,11 @@ extension EachNavigationBar {
             if let background = barBackgroundView {
                 background.alpha = newValue
             }
+            
+            if #available(iOS 13.0, *) {
+                rebuildAndApplyAppearance()
+            }
+            syncBarButtonSharedBackgroundIfNeeded()
             
             changed.insert(\.alpha)
         }
@@ -190,9 +245,7 @@ extension EachNavigationBar {
         }
         didSet {
             guard #available(iOS 13.0, *) else { return }
-            
-            appearance.backgroundColor = barTintColor
-            updateAppearance(appearance)
+            rebuildAndApplyAppearance()
         }
     }
     
@@ -208,9 +261,7 @@ extension EachNavigationBar {
         }
         didSet {
             guard #available(iOS 13.0, *) else { return }
-            
-            appearance.shadowImage = shadowImage
-            updateAppearance(appearance)
+            rebuildAndApplyAppearance()
         }
     }
     
@@ -220,9 +271,7 @@ extension EachNavigationBar {
         }
         didSet {
             guard #available(iOS 13.0, *) else { return }
-            
-            appearance.titleTextAttributes = titleTextAttributes ?? [:]
-            updateAppearance(appearance)
+            rebuildAndApplyAppearance()
         }
     }
     
@@ -236,8 +285,7 @@ extension EachNavigationBar {
             changed.insert(\.prefersLargeTitles)
             
             guard #available(iOS 13.0, *) else { return }
-            
-            updateAppearance(appearance)
+            rebuildAndApplyAppearance()
         }
     }
     
@@ -252,9 +300,7 @@ extension EachNavigationBar {
             changed.insert(\.largeTitleTextAttributes)
             
             guard #available(iOS 13.0, *) else { return }
-            
-            appearance.largeTitleTextAttributes = newValue ?? [:]
-            updateAppearance(appearance)
+            rebuildAndApplyAppearance()
         }
     }
     
@@ -269,18 +315,17 @@ extension EachNavigationBar {
         for barPosition: UIBarPosition,
         barMetrics: UIBarMetrics
     ) {
+        _backgroundImage = backgroundImage
+        
         if #available(iOS 26.0, *), backgroundImage == nil {
-            appearance.backgroundImage = nil
-            updateAppearance(appearance)
+            rebuildAndApplyAppearance()
             return
         }
         
         super.setBackgroundImage(backgroundImage, for: barPosition, barMetrics: barMetrics)
         
         guard #available(iOS 13.0, *) else { return }
-        
-        appearance.backgroundImage = backgroundImage
-        updateAppearance(appearance)
+        rebuildAndApplyAppearance()
     }
 }
 
@@ -325,19 +370,24 @@ extension EachNavigationBar {
         }
     }
 
-    var isNonFullScreenModal: Bool {
+    public var isNonFullScreenModal: Bool {
         guard let vc = viewController else { return false }
         var rootCandidate: UIViewController = vc
         while let parent = rootCandidate.parent {
             rootCandidate = parent
         }
-        guard rootCandidate.presentingViewController != nil else {
-            return false
-        }
         switch rootCandidate.modalPresentationStyle {
         case .fullScreen, .overFullScreen, .currentContext, .overCurrentContext:
             return false
+        case .pageSheet, .formSheet, .popover:
+            if let win = rootCandidate.viewIfLoaded?.window, win.rootViewController === rootCandidate {
+                return false
+            }
+            return true
+        case .automatic:
+            return rootCandidate.presentingViewController != nil
         default:
+            guard rootCandidate.presentingViewController != nil else { return false }
             if let win = rootCandidate.viewIfLoaded?.window {
                 let frameInWin = rootCandidate.view.convert(rootCandidate.view.bounds, to: win)
                 if frameInWin.minY <= 0.5 && abs(frameInWin.height - win.bounds.height) <= 1.0 {
@@ -351,15 +401,8 @@ extension EachNavigationBar {
     var resolvedStandardHeight: CGFloat {
         var baseHeight = superNavigationBar?.frame.height ?? .navigationBarHeight
         if #available(iOS 26.0, *) {
-            var contentBottom: CGFloat = 0
-            if let cv = contentView {
-                contentBottom = max(0, cv.frame.height)
-                if !isLargeTitleShown && additionalHeight == 0 {
-                    contentBottom = max(contentBottom, cv.frame.maxY)
-                }
-                for sub in cv.subviews where !sub.isHidden && sub.alpha > 0.01 {
-                    contentBottom = max(contentBottom, sub.frame.maxY)
-                }
+            if !isLargeTitleShown, let cv = contentView, cv.frame.height > 0, cv.frame.height <= 68.0 {
+                baseHeight = max(baseHeight, cv.frame.height)
             }
             let fitWidth = bounds.width > 0
                 ? bounds.width
@@ -370,7 +413,6 @@ extension EachNavigationBar {
             if isLargeTitleShown || fittedHeight <= 68.0 {
                 baseHeight = max(baseHeight, fittedHeight)
             }
-            baseHeight = max(baseHeight, contentBottom)
             if traitCollection.verticalSizeClass != .compact {
                 baseHeight = max(54.0, baseHeight)
             }
@@ -378,7 +420,7 @@ extension EachNavigationBar {
         return baseHeight
     }
 
-    var restingVisualMaxY: CGFloat {
+    public var restingVisualMaxY: CGFloat {
         let topY: CGFloat
         if automaticallyAdjustsPosition {
             topY = isNonFullScreenModal ? (superNavigationBar?.frame.minY ?? 0) : barMinY
@@ -451,11 +493,13 @@ private extension EachNavigationBar {
         if let background = barBackgroundView {
             background.alpha = _alpha
             background.clipsToBounds = isShadowHidden
+            // 全屏页向上延伸覆盖状态栏；pageSheet 等非全屏模态中系统导航栏距离卡片顶部还有一段间距，背景同样需要向上铺满，避免内容从标题上方透出
+            let extendUp = isNonFullScreenModal ? max(0, frame.minY) : barMinY
             background.frame = CGRect(
                 x: 0,
-                y: -barMinY,
+                y: -extendUp,
                 width: bounds.width,
-                height: bounds.height + barMinY
+                height: bounds.height + extendUp
             )
         }
         
@@ -463,9 +507,10 @@ private extension EachNavigationBar {
     }
     
     func adjustsLayoutMargins() {
-        layoutMargins = .barLayoutMargins
-        
         guard let contentView = contentView else { return }
+        
+        let safeLeft = max(safeAreaInsets.left, viewController?.view.safeAreaInsets.left ?? 0)
+        let safeRight = max(safeAreaInsets.right, viewController?.view.safeAreaInsets.right ?? 0)
         
         if #available(iOS 26.0, *) {
             let standardH = resolvedStandardHeight
@@ -483,14 +528,19 @@ private extension EachNavigationBar {
             } else {
                 targetY = max(contentView.frame.origin.y, additionalHeight)
             }
+            if layoutPaddings != .barLayoutPaddings {
+                layoutMargins = .barLayoutMargins
+            }
+            let effectiveLeft = layoutPaddings.left + safeLeft
+            let effectiveRight = layoutPaddings.right + safeRight
             let targetX = layoutPaddings == .barLayoutPaddings
                 ? contentView.frame.origin.x
-                : (layoutPaddings.left - layoutMargins.left)
+                : (effectiveLeft - layoutMargins.left)
             let targetWidth = layoutPaddings == .barLayoutPaddings
                 ? contentView.frame.width
                 : (bounds.width
-                    - layoutPaddings.left
-                    - layoutPaddings.right
+                    - effectiveLeft
+                    - effectiveRight
                     + layoutMargins.left
                     + layoutMargins.right)
             contentView.frame = CGRect(
@@ -500,19 +550,29 @@ private extension EachNavigationBar {
                 height: contentView.frame.height
             )
         } else if #available(iOS 13.0, *) {
+            layoutMargins = .barLayoutMargins
+            let effectiveLeft = layoutPaddings.left + safeLeft
+            let effectiveRight = layoutPaddings.right + safeRight
+            let targetWidth = bounds.width
+                - effectiveLeft
+                - effectiveRight
+                + layoutMargins.left
+                + layoutMargins.right
             contentView.frame = CGRect(
-                x: layoutPaddings.left - layoutMargins.left,
+                x: effectiveLeft - layoutMargins.left,
                 y: isLargeTitleShown ? 0 : additionalHeight,
-                width: layoutMargins.left
-                    + layoutMargins.right
-                    - layoutPaddings.left
-                    - layoutPaddings.right
-                    + contentView.frame.width,
+                width: targetWidth,
                 height: contentView.frame.height
             )
         } else {
+            layoutMargins = .barLayoutMargins
             contentView.frame.origin.y = isLargeTitleShown ? 0 : additionalHeight
-            contentView.layoutMargins = layoutPaddings
+            contentView.layoutMargins = UIEdgeInsets(
+                top: layoutPaddings.top,
+                left: layoutPaddings.left + safeLeft,
+                bottom: layoutPaddings.bottom,
+                right: layoutPaddings.right + safeRight
+            )
         }
     }
     
@@ -531,15 +591,8 @@ private extension EachNavigationBar {
     func updateAppearance(_ appearance: UINavigationBarAppearance) {
         self.standardAppearance = appearance
         self.compactAppearance = appearance
-        if #available(iOS 26.0, *),
-           isTranslucent,
-           barTintColor == nil,
-           appearance.backgroundImage == nil,
-           shadowImage == nil {
-            self.scrollEdgeAppearance = nil
-        } else {
-            self.scrollEdgeAppearance = appearance
-        }
+        // 独立导航栏始终被视为“处于滚动边缘”，scrollEdgeAppearance 为 nil 时系统会换成透明背景，导致内容透出，因此与 standard 保持一致
+        self.scrollEdgeAppearance = appearance
     }
 }
 

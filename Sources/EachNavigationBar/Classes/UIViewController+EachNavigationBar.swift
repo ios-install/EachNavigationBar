@@ -41,27 +41,68 @@ extension UIViewController {
         navigationController.sendNavigationBarToBack()
         view.addSubview(_navigationBar)
         
-        _navigationItem.apply(navigationController._configuration)
-        _navigationBar.apply(navigationController._configuration)
+        _navigationItem.update(navigationController._configuration)
+        _navigationBar.update(navigationController._configuration)
         if #available(iOS 11.0, *) {
             navigationItem.largeTitleDisplayMode = _navigationItem.largeTitleDisplayMode
         }
         _navigationBar.adjustsLayout()
         adjustsSafeAreaInsets()
+        syncFromSystemNavigationItemIfNeeded()
         
         let viewControllers = navigationController.viewControllers
         
         guard viewControllers.count > 1 else { return }
         
+        guard _navigationItem.leftBarButtonItem == nil
+                && (_navigationItem.leftBarButtonItems?.isEmpty ?? true) else {
+            return
+        }
+        
         guard let backItem = navigationController._configuration.backItem else {
             _navigationBar.backBarButtonItem = buildBackBarButtonItem(viewControllers)
+            _navigationBar.syncBarButtonSharedBackgroundIfNeeded()
             return
         }
         
         _navigationBar.backBarButtonItem = BackBarButtonItem(from: backItem)
+        _navigationBar.syncBarButtonSharedBackgroundIfNeeded()
+    }
+    
+    func syncFromSystemNavigationItemIfNeeded() {
+        let savedChanged = _navigationItem.changed
+        if (_navigationItem.title == nil || _navigationItem.title?.isEmpty == true),
+           let sysTitle = navigationItem.title, !sysTitle.isEmpty {
+            _navigationItem.title = sysTitle
+        }
+        if !savedChanged.contains(\.titleView),
+           _navigationItem.titleView == nil,
+           let sysTitleView = navigationItem.titleView {
+            navigationItem.titleView = nil
+            _navigationItem.titleView = sysTitleView
+        }
+        if !savedChanged.contains(\.rightBarButtonItem),
+           !savedChanged.contains(\.rightBarButtonItems),
+           _navigationItem.rightBarButtonItem == nil,
+           (_navigationItem.rightBarButtonItems?.isEmpty ?? true),
+           let sysRight = navigationItem.rightBarButtonItems, !sysRight.isEmpty {
+            navigationItem.rightBarButtonItems = nil
+            _navigationItem.rightBarButtonItems = sysRight
+        }
+        if !savedChanged.contains(\.leftBarButtonItem),
+           !savedChanged.contains(\.leftBarButtonItems),
+           _navigationItem.leftBarButtonItem == nil,
+           (_navigationItem.leftBarButtonItems?.isEmpty ?? true),
+           let sysLeft = navigationItem.leftBarButtonItems, !sysLeft.isEmpty {
+            navigationItem.leftBarButtonItems = nil
+            _navigationItem.leftBarButtonItems = sysLeft
+        }
+        _navigationItem.changed = savedChanged
+        _navigationBar.syncBarButtonSharedBackgroundIfNeeded()
     }
     
     func updateNavigationBarWhenViewWillAppear() {
+        syncFromSystemNavigationItemIfNeeded()
         guard let navigationBar = navigationController?.navigationBar else { return }
         navigationBar.barStyle = _navigationBar.superBarStyle
         navigationBar.isHidden = _navigationBar.isHidden
@@ -71,6 +112,7 @@ extension UIViewController {
         navigationBar.prefersLargeTitles = _navigationBar.prefersLargeTitles
         navigationBar.largeTitleTextAttributes = _navigationBar.largeTitleTextAttributes
         view.bringSubviewToFront(_navigationBar)
+        navigationController?.setNeedsStatusBarAppearanceUpdate()
     }
     
     func adjustsSafeAreaInsets() {
@@ -274,11 +316,15 @@ private extension EachNavigationItem {
 private extension Bundle {
     
     static var current: Bundle? {
+        #if SWIFT_PACKAGE
+        return Bundle.module
+        #else
         guard let resourcePath = Bundle(for: EachNavigationBar.self).resourcePath,
               let bundle = Bundle(path: "\(resourcePath)/EachNavigationBar.bundle") else {
             return nil
         }
         return bundle
+        #endif
     }
 }
 

@@ -12,10 +12,15 @@ extension UINavigationController {
     
     public final class Configuration {
         
+        public init() {
+            _ = UIViewController.methodSwizzling
+            _ = UINavigationController.navMethodSwizzling
+        }
+        
         public var isEnabled = false {
             didSet {
-                UIViewController.methodSwizzling
-                UINavigationController.navMethodSwizzling
+                _ = UIViewController.methodSwizzling
+                _ = UINavigationController.navMethodSwizzling
             }
         }
         

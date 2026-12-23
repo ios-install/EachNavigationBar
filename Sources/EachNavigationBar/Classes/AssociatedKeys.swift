@@ -10,11 +10,11 @@ import Foundation
 
 struct AssociatedKeys {
     
-    static var configuration = "com.pircate.github.configuration"
+    static var configuration: UInt8 = 0
     
-    static var navigationBar = "com.pircate.github.navigationBar"
+    static var navigationBar: UInt8 = 0
     
-    static var navigationItem = "com.pircate.github.navigationItem"
+    static var navigationItem: UInt8 = 0
     
-    static var observation = "com.pircate.github.observation"
+    static var observation: UInt8 = 0
 }
